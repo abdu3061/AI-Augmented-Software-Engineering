@@ -11,8 +11,10 @@ Test:
     pytest
 """
 import json
+import re
 import sqlite3
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -23,6 +25,15 @@ BASE = Path(__file__).parent
 DB_PATH = BASE / "recipes.db"
 
 app = FastAPI(title="Recipe Box")
+
+_QUANTITY_PATTERN = re.compile(
+    r"(?<![\w./])(?:"
+    r"(?P<mixed>\d+\s+\d+\s*/\s*\d+)"
+    r"|(?P<fraction>\d+\s*/\s*\d+)"
+    r"|(?P<decimal>\d+(?:\.\d+)?)"
+    r")"
+    r"(?![\w./])"
+)
 
 
 def get_db() -> sqlite3.Connection:
@@ -143,3 +154,44 @@ def get_recipe(recipe_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="unknown recipe")
     return _row_to_recipe(row)
+
+
+def _format_quantity(quantity: Decimal) -> str:
+    formatted = format(quantity, "f")
+    if "." in formatted:
+        formatted = formatted.rstrip("0").rstrip(".")
+    return formatted
+
+
+@app.get("/recipes/{recipe_id}/scaled")
+def get_scaled_recipe(recipe_id: int, factor: Decimal):
+    if not factor.is_finite() or factor <= 0:
+        raise HTTPException(status_code=422, detail="factor must be finite and greater than 0")
+
+    with closing(get_db()) as conn:
+        row = conn.execute("SELECT * FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="unknown recipe")
+
+    recipe = _row_to_recipe(row)
+    scaled_ingredients = []
+    for ingredient in recipe["ingredients"]:
+        def scale_match(match: re.Match) -> str:
+            if match.group("mixed"):
+                whole, fraction = re.split(r"\s+", match.group("mixed"), maxsplit=1)
+                numerator, denominator = re.split(r"\s*/\s*", fraction)
+                numerator = str(int(whole) * int(denominator) + int(numerator))
+            elif match.group("fraction"):
+                numerator, denominator = re.split(r"\s*/\s*", match.group("fraction"))
+            else:
+                return _format_quantity(Decimal(match.group("decimal")) * factor)
+
+            if int(denominator) == 0:
+                return match.group(0)
+            quantity = Decimal(numerator) * factor / Decimal(denominator)
+            return _format_quantity(quantity)
+
+        scaled_ingredients.append(_QUANTITY_PATTERN.sub(scale_match, ingredient))
+
+    recipe["ingredients"] = scaled_ingredients
+    return recipe
