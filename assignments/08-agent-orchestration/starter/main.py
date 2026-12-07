@@ -80,10 +80,22 @@ def create_recipe(recipe: RecipeIn):
 
 
 @app.get("/recipes")
-def list_recipes():
+def list_recipes(tag: str | None = None):
     with closing(get_db()) as conn:
         rows = conn.execute("SELECT * FROM recipes ORDER BY id").fetchall()
-    return [_row_to_recipe(r) for r in rows]
+    recipes = [_row_to_recipe(r) for r in rows]
+    if tag is None:
+        return recipes
+
+    wanted_tag = tag.strip().casefold()
+    if not wanted_tag:
+        return []
+    return [
+        recipe
+        for recipe in recipes
+        if any(isinstance(recipe_tag, str) and recipe_tag.casefold() == wanted_tag
+               for recipe_tag in recipe["tags"])
+    ]
 
 
 @app.get("/recipes/{recipe_id}")
