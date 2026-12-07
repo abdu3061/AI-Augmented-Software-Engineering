@@ -28,3 +28,35 @@ def test_list_recipes():
 def test_unknown_recipe_404():
     r = client.get("/recipes/99999")
     assert r.status_code == 404
+
+
+def test_shopping_list_merges_and_deduplicates_ingredients():
+    first = client.post(
+        "/recipes",
+        json={
+            "title": "Shopping One",
+            "ingredients": ["flour", "milk", "egg"],
+        },
+    ).json()["id"]
+    second = client.post(
+        "/recipes",
+        json={
+            "title": "Shopping Two",
+            "ingredients": ["milk", "sugar", "flour"],
+        },
+    ).json()["id"]
+
+    r = client.get(f"/shopping-list?ids={first},{second}")
+
+    assert r.status_code == 200
+    assert r.json() == ["flour", "milk", "egg", "sugar"]
+
+
+def test_shopping_list_handles_missing_invalid_and_unknown_ids():
+    r = client.get("/shopping-list")
+    assert r.status_code == 200
+    assert r.json() == []
+
+    r = client.get("/shopping-list?ids=bad,,99999,-1")
+    assert r.status_code == 200
+    assert r.json() == []
