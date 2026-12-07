@@ -98,6 +98,44 @@ def list_recipes(tag: str | None = None):
     ]
 
 
+@app.get("/shopping-list")
+def shopping_list(ids: str | None = None):
+    if ids is None:
+        return []
+
+    shopping_items: list[str] = []
+    seen: set[str] = set()
+
+    with closing(get_db()) as conn:
+        for raw_id in ids.split(","):
+            try:
+                recipe_id = int(raw_id.strip())
+            except (TypeError, ValueError):
+                continue
+            if recipe_id <= 0 or recipe_id > 2_147_483_647:
+                continue
+
+            row = conn.execute(
+                "SELECT ingredients FROM recipes WHERE id = ?",
+                (recipe_id,),
+            ).fetchone()
+            if row is None:
+                continue
+
+            for ingredient in json.loads(row["ingredients"]):
+                if not isinstance(ingredient, str):
+                    continue
+                item = ingredient.strip()
+                if not item:
+                    continue
+                key = item.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    shopping_items.append(item)
+
+    return shopping_items
+
+
 @app.get("/recipes/{recipe_id}")
 def get_recipe(recipe_id: int):
     with closing(get_db()) as conn:
